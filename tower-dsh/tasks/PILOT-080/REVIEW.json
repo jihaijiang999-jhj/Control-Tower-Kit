@@ -1,0 +1,12 @@
+{
+  "schema": "tower/review@1",
+  "task": "PILOT-080",
+  "reviewer": "subagent:89f8ccd5-553e-49fd-815b-c7c73e72b678",
+  "verdict": "PASS",
+  "head": "e608dcc062a5bbcf928e7bf84b5a035c30b2521f",
+  "base": "6f8f1f7471ca23cbce9470ff4b8635d1a2c84c88",
+  "scope": [],
+  "findings": [],
+  "note": "080 PASS 882; TOCTOU fail-closed; attestation",
+  "at": "2026-11-30T22:15:29+08:00"
+}

@@ -1,0 +1,16 @@
+toctou unchanged base -> PASS (tip 74156a7451d5)
+toctou moved base -> BLOCKED phase=base-toctou reason=base-moved
+  detail: base origin/main moved during the checks wait: preflight 74156a7451d59981a8ae8bc5a82df2b958dd65ab, now 0dea1cdf4cfee30cdf7f76a98b925d5bbc25680f
+toctou empty preflight tip -> BLOCKED phase=base-toctou reason=base-unresolved
+  detail: base origin/main tip is unresolved: preflight (unresolved), now 0dea1cdf4cfee30cdf7f76a98b925d5bbc25680f
+toctou fetch transport failure -> BLOCKED phase=base-toctou reason=base-unresolved
+  detail: base origin/main tip is unresolved: preflight 74156a7451d59981a8ae8bc5a82df2b958dd65ab, now (unresolved)
+absent base ref -> 'ref-absent' (resolved, not a failure)
+absent base ref unchanged -> PASS
+absent base ref appearing -> BLOCKED phase=base-toctou reason=base-moved
+  detail: base origin/main moved during the checks wait: preflight ref-absent, now 0adada61e0ce281ad911bd898ae080b1fa01243a
+080 out-of-band recovered -> exempt
+081 out-of-band recovered -> [{'kind': 'merge_unattested', 'target': 'ENV-PILOT-081', 'expected': 'MERGE with admin=true or owner_approved=true', 'actual': 'unattested'}]
+081 admin=true -> attested
+081 owner_approved=true -> attested
+PROBE OK

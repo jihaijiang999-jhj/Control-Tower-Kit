@@ -1,0 +1,12 @@
+e608dcc062a5bbcf928e7bf84b5a035c30b2521f
+e608dcc PILOT-080: admin TOCTOU recheck + merge attestation
+6f8f1f7 spec: 080 admin TOCTOU/attestation
+32fb7f8 state: ENV-PILOT-079 POST_MERGE_VERIFIED
+e608dcc PILOT-080: admin TOCTOU recheck + merge attestation
+ tower-dsh/tools/tests/test_admin_toctou.py      | 489 ++++++++++++++++++++++++
+ tower-dsh/tools/tests/test_merge_attestation.py | 211 ++++++++++
+ tower-dsh/tools/tower_cli.py                    | 173 ++++++---
+ tower-dsh/tools/tower_ledger_replay.py          |  96 ++---
+ tower-dsh/tools/tower_merge.py                  | 110 +++---
+ 5 files changed, 927 insertions(+), 152 deletions(-)
+?? tower-dsh/scratch/

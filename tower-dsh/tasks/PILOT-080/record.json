@@ -1,0 +1,156 @@
+{
+  "schema": "tower/task@1",
+  "id": "PILOT-080",
+  "title": "admin TOCTOU 复检 + 带外合并检测",
+  "status": "closed",
+  "authority": "workspace_write",
+  "scope": [
+    "pr_remote_merge：push/PR/checks 后，gh pr merge 前 fetch origin base，比较 preflight base tip；变化则 MergeBlocked(base-toctou) 零 MERGE",
+    "preflight 记录 base_tip 到 args/base_sync_audit（无 base 变化也记录）",
+    "MERGE payload 增加 admin、base_tip、owner_approved 字段；076 owner gate 的通过结果写入 owner_approved",
+    "state-verify：081+ verified envelope 必须有 MERGE 且 admin=true 或 owner_approved=true，否则 merge_unattested；080 及以前 bootstrap 例外",
+    "补测试：base 前进拒绝；无变化通过；带外 recovered 080 例外/081 drift；admin 字段写入",
+    "不改 074 merge_fact_gate、075 recover、076 owner gate、077 隔离"
+  ],
+  "allowed_paths": [
+    "pilot/worktrees/PILOT-080/tower-dsh/tools/tower_merge.py",
+    "pilot/worktrees/PILOT-080/tower-dsh/tools/tower_cli.py",
+    "pilot/worktrees/PILOT-080/tower-dsh/tools/tower_ledger_replay.py",
+    "pilot/worktrees/PILOT-080/tower-dsh/tools/tests/test_admin_toctou.py",
+    "pilot/worktrees/PILOT-080/tower-dsh/tools/tests/test_merge_attestation.py"
+  ],
+  "forbidden": [
+    "network",
+    "external dependencies",
+    "changes outside the task worktree",
+    "merge",
+    "production access",
+    "weakening owner gate",
+    "allowing base change during checks"
+  ],
+  "acceptance": [
+    "cd pilot/worktrees/PILOT-080/tower-dsh && python -B tools/run_tests.py 全部通过，Ran N >= 871 + 新增用例数（main 基线 871）",
+    "base 在 checks 期间前进 -> merge exit 2，零 MERGE/零 remote_merged",
+    "base 未变 -> merge 0，MERGE payload 有 admin/base_tip/owner_approved",
+    "080 带外 recovered 不 drift；081 fixture 带外 verified -> merge_unattested",
+    "真实塔 81/76 drift []；arch 18；profile 11/0；shape 0；080 PR 审计 admin"
+  ],
+  "depends_on": [
+    "PILOT-079"
+  ],
+  "worktree": "pilot/worktrees/PILOT-080",
+  "spec_path": "pilot/PILOT-080.spec.json",
+  "spec_sha256": "bc5a1d2b31eb3708f38ca9346248d0b5e549e5ce0d6b92826ff4acdef09950db",
+  "spec_gate": "PASS",
+  "executor": "subagent:agent-4",
+  "dispatch": {
+    "executor": "subagent:agent-4",
+    "worktree": "pilot/worktrees/PILOT-080",
+    "at": "2026-11-30T21:22:31+08:00",
+    "kind": "subagent",
+    "model": null,
+    "parent": null,
+    "base_sha": "6f8f1f7471ca23cbce9470ff4b8635d1a2c84c88",
+    "campaign": "C-2026-Q4-04"
+  },
+  "evidence": [
+    {
+      "path": "tasks/PILOT-080/evidence/tower_merge.py",
+      "sha256": "15e171738a1b40a47a806dcb80b0766b454331e4570aa5ae8a76384ed8a0d9b5",
+      "bytes": 29773,
+      "at": "2026-11-30T22:03:03+08:00",
+      "id": "E-001"
+    },
+    {
+      "path": "tasks/PILOT-080/evidence/tower_cli.py",
+      "sha256": "e79c4ce056c481ade8721879f1aa8fc02e4391d8d337cfeeebb655f3aca5dc11",
+      "bytes": 68444,
+      "at": "2026-11-30T22:03:03+08:00",
+      "id": "E-002"
+    },
+    {
+      "path": "tasks/PILOT-080/evidence/tower_ledger_replay.py",
+      "sha256": "439773a1d134ec32a0739ed0f589738e431c4fab4fdae6c10786078480bb0aa4",
+      "bytes": 25109,
+      "at": "2026-11-30T22:03:03+08:00",
+      "id": "E-003"
+    },
+    {
+      "path": "tasks/PILOT-080/evidence/test_admin_toctou.py",
+      "sha256": "afaabb33bb888da1963421ad52df1c522b7929be727572e5720717d3fcfd7b32",
+      "bytes": 21558,
+      "at": "2026-11-30T22:03:03+08:00",
+      "id": "E-004"
+    },
+    {
+      "path": "tasks/PILOT-080/evidence/test_merge_attestation.py",
+      "sha256": "922ac3f73030e0bf5aa20d8e8f8edf7723e616bceb790183aef96090b3132d7d",
+      "bytes": 9072,
+      "at": "2026-11-30T22:03:03+08:00",
+      "id": "E-005"
+    },
+    {
+      "path": "tasks/PILOT-080/evidence/full-suite.txt",
+      "sha256": "b7692bb024460cab80004f8fca4f960d8aa77bca751d6cf68d7e9676b8fdf5b4",
+      "bytes": 123587,
+      "at": "2026-11-30T22:03:03+08:00",
+      "id": "E-006"
+    },
+    {
+      "path": "tasks/PILOT-080/evidence/admin_probe.py",
+      "sha256": "42cf5bd4baa3dfeb2a5fced5f041f116b4b885b76506fa2676073d2fa66a7ce1",
+      "bytes": 6208,
+      "at": "2026-11-30T22:03:03+08:00",
+      "id": "E-007"
+    },
+    {
+      "path": "tasks/PILOT-080/evidence/probe.txt",
+      "sha256": "fd7e25252ad7a66c13a18fd330d97c53e4003a80c5e6a4103961fa1b8b0476af",
+      "bytes": 1244,
+      "at": "2026-11-30T22:03:03+08:00",
+      "id": "E-008"
+    },
+    {
+      "path": "tasks/PILOT-080/evidence/commit.txt",
+      "sha256": "af7e81f18ffffaab221ae6b8bdb38dbf4690cf1acf85bc576adc8f94f648d0fc",
+      "bytes": 675,
+      "at": "2026-11-30T22:03:03+08:00",
+      "id": "E-009"
+    },
+    {
+      "path": "tasks/PILOT-080/evidence/gates.txt",
+      "sha256": "97c747e8fef52895b4e48376673b42d8e71441f03a9dae58835416de7019ba6d",
+      "bytes": 1334,
+      "at": "2026-11-30T22:03:03+08:00",
+      "id": "E-010"
+    }
+  ],
+  "review": {
+    "schema": "tower/review@1",
+    "task": "PILOT-080",
+    "reviewer": "subagent:89f8ccd5-553e-49fd-815b-c7c73e72b678",
+    "verdict": "PASS",
+    "head": "e608dcc062a5bbcf928e7bf84b5a035c30b2521f",
+    "base": "6f8f1f7471ca23cbce9470ff4b8635d1a2c84c88",
+    "scope": [],
+    "findings": [],
+    "note": "080 PASS 882; TOCTOU fail-closed; attestation",
+    "at": "2026-11-30T22:15:29+08:00",
+    "structure": ""
+  },
+  "decision": {
+    "id": "D-PILOT-080",
+    "actor": "mac",
+    "text": "PASS; admin",
+    "at": "2026-11-30T22:15:29+08:00"
+  },
+  "closeout": {
+    "path": "tasks/PILOT-080/CLOSEOUT.md",
+    "at": "2026-11-30T22:15:29+08:00"
+  },
+  "created_at": "2026-11-30T20:09:19+08:00",
+  "updated_at": "2026-11-30T22:15:29+08:00",
+  "next": "merge/handoff decision (owner gate) — see supervision/MERGE_QUEUE.json and tasks/PILOT-080/MERGE.md",
+  "delivered_at": "2026-11-30T22:03:03+08:00",
+  "accepted_at": "2026-11-30T22:15:29+08:00"
+}
