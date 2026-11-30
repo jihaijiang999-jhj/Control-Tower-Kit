@@ -1,0 +1,43 @@
+{
+  "schema": "tower/spec@2",
+  "id": "PILOT-081",
+  "title": "state-only 白名单收窄到账本/队列/本卡信封",
+  "objective": {
+    "problem": "P0-4：STATE_ONLY_PREFIXES 仍把 tasks/、state/、pilot/*.spec.json 全算 state-only；REVIEW/ACCEPTANCE/AUTHORITY/SHAPE-BASELINE/evidence 代码可绕过 PR 代码审查，经 --admin 落 base。",
+    "outcome": "state-only 只允许 ledger/*.jsonl、supervision/MERGE_QUEUE.json、本卡 supervision/envelopes/<ENV>.json、primary/supervision 的 CURRENT_STATE 与 registries；tasks/、state/、pilot/ 及所有 spec 均按 code 处理。081 自身 bootstrap 用 direct admin。",
+    "approach": "classify_base_paths 接收 envelope_id，只放行本卡 envelope；删掉 tasks/state/pilot 前缀；base_sync_audit 传入 args.envelope；补白名单正反测试；更新既有 base_sync 期望。",
+    "non_goals_and_done": "不放宽 code 安全；不阻止 direct admin（外带检测在 080/082）；882+ tests；081 bootstrap。"
+  },
+  "authority": "workspace_write",
+  "anchor": "ADR-0009 / 外审 P0-4",
+  "why_now": "079 账本守卫、080 admin 审计后，最后一条绕行是治理工件本身被当 state-only。",
+  "scope": [
+    "STATE_ONLY_PREFIXES 只保留 ledger/、supervision/MERGE_QUEUE.json、primary/CURRENT_STATE.json、supervision/CURRENT_STATE.json、primary/registries/、supervision/registries/",
+    "本卡 envelope：仅 supervision/envelopes/<args.envelope>.json 算 state-only；其他 ENV 一律 code",
+    "tasks/、state/、pilot/（含 *.spec.json）全部 code；REVIEW/ACCEPTANCE/TASK.md/evidence/authority/shape 基线不可走 admin",
+    "base_sync_audit 传 envelope_id；classify_base_paths 增加参数",
+    "测试：允许集 0；tasks/state/pilot/其他 envelope 均 code 2；本卡 envelope 0",
+    "081 自身 direct admin bootstrap；082 起 owner 门"
+  ],
+  "allowed_paths": [
+    "pilot/worktrees/PILOT-081/tower-dsh/tools/tower_cli.py",
+    "pilot/worktrees/PILOT-081/tower-dsh/tools/tests/test_base_sync.py",
+    "pilot/worktrees/PILOT-081/tower-dsh/tools/tests/test_state_only_whitelist.py"
+  ],
+  "forbidden": [
+    "network",
+    "external dependencies",
+    "changes outside the task worktree",
+    "merge",
+    "production access",
+    "allowing tasks/state/pilot as state-only"
+  ],
+  "acceptance": [
+    "cd pilot/worktrees/PILOT-081/tower-dsh && python -B tools/run_tests.py 全部通过，Ran N >= 882 + 新增用例数（main 基线 882）",
+    "本卡 envelope/ledger/queue 0；tasks/REVIEW/ACCEPTANCE/state/pilot spec 均 code -> 2",
+    "其他任务 envelope -> code 2",
+    "081 自身 direct admin bootstrap；未来 082 必须 owner gate；真实塔 81/77 drift []"
+  ],
+  "depends_on": ["PILOT-080"],
+  "worktree": "pilot/worktrees/PILOT-081"
+}
