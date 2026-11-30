@@ -1,0 +1,53 @@
+{
+  "schema": "tower/merge-envelope@1",
+  "envelope_id": "ENV-PILOT-081",
+  "task": "PILOT-081",
+  "repository": "..",
+  "branch": "pilot/PILOT-081",
+  "base": "main",
+  "implementation_head_sha": "261478724e8e1227a86349ad52e90e365b6fa81b",
+  "envelope_path": "merge-envelopes/ENV-PILOT-081.json",
+  "created_at": "2026-11-30T23:59:00+08:00",
+  "scope": "PILOT-081: narrow state-only whitelist",
+  "tests_baseline": 2,
+  "tower_tests_baseline": 882,
+  "forbidden": [
+    "production",
+    "external_call",
+    "deploy"
+  ],
+  "evidence": [
+    {
+      "path": "tasks/PILOT-081/evidence/tower_cli.py",
+      "sha256": "ced3e446f0ca3fb3a367669d1960aabe9611f8abd4341237b95b6d722ea94ef8"
+    },
+    {
+      "path": "tasks/PILOT-081/evidence/test_base_sync.py",
+      "sha256": "944b52d4327833815a90a68519dd6f1d4255ddca6723570bd2802bc335378ca7"
+    },
+    {
+      "path": "tasks/PILOT-081/evidence/test_state_only_whitelist.py",
+      "sha256": "d1dff1821de88f07279cb13ba5daba0952ad9b9892288b3b711b524e737d2b25"
+    },
+    {
+      "path": "tasks/PILOT-081/evidence/test-output.txt",
+      "sha256": "0ba2d881fdb73578e2ee46f0fe7bc7effff18875e0f93289ef83f615ce6585d4"
+    },
+    {
+      "path": "tasks/PILOT-081/evidence/whitelist_probe.py",
+      "sha256": "404b74712c4806a932b9d8c95ff74ac67ded074d634641887a24363b1fbeb417"
+    },
+    {
+      "path": "tasks/PILOT-081/evidence/probe.txt",
+      "sha256": "f6f87d7060337c0aa0f210e564728c59023bbd8c157638d52cf00dbffa00a6dc"
+    },
+    {
+      "path": "tasks/PILOT-081/evidence/commit.txt",
+      "sha256": "854f0b4da4d1f0e25f532d3ac42d68d42757ac44d5f2e3c4036839928d3d58f3"
+    },
+    {
+      "path": "tasks/PILOT-081/evidence/gates.txt",
+      "sha256": "3895ab643ccc15c0ae28bc60790891fa3f1f7de52e8f6814b351d7a1c437acaa"
+    }
+  ]
+}
