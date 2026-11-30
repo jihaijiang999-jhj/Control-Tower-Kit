@@ -39,10 +39,9 @@ CHECKBACK_STATUSES = ("delivered", "reviewed", "rework", "accepted")
 def verify_ledger_file(root: Path, name: str) -> dict:
     """Validate one ledger file: presence, JSON, seq, hashes and prev links.
 
-    A missing ledger is a *failed* verification, not an empty one (the old code
-    reported no errors for it); an existing empty file is a valid empty chain.
-    Any read error becomes one ``ledger unreadable`` error, so the CLI can
-    always emit exactly one JSON payload.
+    A missing ledger is a *failed* verification, not an empty one; an existing
+    empty file is a valid empty chain.  Any read error becomes one
+    ``ledger unreadable`` error, so the CLI emits exactly one JSON payload.
     """
     path = root / "ledger" / LEDGER_FILES[name]
     result = {
@@ -103,10 +102,9 @@ def verify_ledger_file(root: Path, name: str) -> dict:
 def ledger_precondition_breaks(root: Path) -> list[tuple[str, str]]:
     """``(ledger name, first error)`` for every ledger that fails verification.
 
-    PILOT-039 v2: ``merge`` and ``merge-check`` verify *both* ledgers, and a
-    missing ledger is a failure, not "no chain to verify" (PILOT-036: absence
-    is not integrity).  An existing ledger is verified in full -- a forged row
-    can keep ``seq``/``prev_hash`` legal and still be caught by the hash.
+    PILOT-039 v2: ``merge``/``merge-check`` verify *both* ledgers and a missing
+    ledger is a failure (PILOT-036: absence is not integrity); an existing
+    ledger is verified in full, hash included.
     """
     breaks: list[tuple[str, str]] = []
     for name in ("primary", "supervision"):
@@ -129,10 +127,9 @@ EMPTY_SUPERVISION_LEDGER = ("supervision ledger is empty but envelope/queue "
 def supervision_artifacts(root: Path) -> list[str]:
     """Supervision artifacts that imply history the ledger should back.
 
-    PILOT-040: envelope files, merge-queue entries and merge-ledger entries are
-    legitimate only when ``ledger/supervision.jsonl`` records how they got
-    there.  Unreadable artifacts are skipped: ``state-verify`` reports them and
-    this guard must not pretend an unparseable file is history.
+    PILOT-040: envelopes, queue entries and merge-ledger entries are legitimate
+    only when ``ledger/supervision.jsonl`` records how they got there;
+    unreadable artifacts are skipped, never counted as history.
     """
     artifacts: list[str] = []
     envelope_dir = root / "supervision" / "envelopes"
@@ -160,9 +157,8 @@ def supervision_artifacts(root: Path) -> list[str]:
 def supervision_ledger_event_count(root: Path) -> int | None:
     """Parseable events in ``ledger/supervision.jsonl``; ``None`` if unreadable.
 
-    A whitespace-only file counts as zero events, and a non-object row is not
-    an event either.  ``None`` means the file itself cannot be read; that is a
-    chain failure handled by 039, not an empty ledger.
+    A whitespace-only file is zero events and a non-object row is not an event;
+    ``None`` means the file cannot be read (a 039 chain failure).
     """
     path = root / "ledger" / LEDGER_FILES["supervision"]
     if not path.is_file():
@@ -241,6 +237,10 @@ PILOT_074 = 74
 MERGE_FACT_EVENTS = ("MERGE", "MERGE_HISTORICAL")
 MERGE_HISTORICAL_EVENT = "MERGE_HISTORICAL"
 VERIFIED_WITHOUT_MERGE = "verified_without_merge"
+# PILOT-080: a 081+ verified envelope must attest *how* it merged; 080 and
+# earlier are the bootstrap.
+PILOT_081 = 81
+MERGE_UNATTESTED = "merge_unattested"
 
 
 def card_number(value) -> int | None:
@@ -316,10 +316,7 @@ ENVELOPE_TRANSITIONS = {
 
 
 def ledger_events_in_seq_order(root: Path, name: str) -> list[dict]:
-    """Parsed ledger events sorted by ``seq`` (file order breaks ties).
-
-    Non-object rows are skipped here; ``verify_ledger_file`` reports them.
-    """
+    """Parsed ledger events sorted by ``seq`` (file order breaks ties)."""
     rows = []
     for index, raw in enumerate(ledger_rows(root / "ledger" / LEDGER_FILES[name])):
         event = parse_ledger_row(raw)
@@ -337,9 +334,7 @@ def ledger_events_naming(root: Path, name: str, event_type: str,
                          envelope_id) -> list[dict]:
     """Payloads of ``event_type`` events in ``ledger/<name>.jsonl`` naming it.
 
-    Read-only.  A caller needing more than existence can inspect the payloads;
-    :func:`ledger_has_event` is the boolean wrapper, and non-object rows are
-    ignored exactly like there.
+    Read-only; non-object rows are ignored, exactly like :func:`ledger_has_event`.
     """
     payloads = []
     for event in ledger_events_in_seq_order(root, name):
@@ -353,22 +348,12 @@ def ledger_events_naming(root: Path, name: str, event_type: str,
 
 def ledger_has_event(root: Path, name: str, event_type: str,
                      envelope_id) -> bool:
-    """True iff one ``event_type`` event in ``ledger/<name>.jsonl`` names it.
-
-    Read-only.  Rows that are not JSON objects are ignored by
-    :func:`ledger_events_in_seq_order`; ``state-verify`` still refuses to replay
-    a ledger whose chain is broken.
-    """
+    """True iff one ``event_type`` event in ``ledger/<name>.jsonl`` names it."""
     return bool(ledger_events_naming(root, name, event_type, envelope_id))
 
 
 def ledger_has_queue_add(root: Path, envelope_id) -> bool:
-    """True iff one ``QUEUE_ADD`` event in ``ledger/supervision.jsonl`` names it.
-
-    Read-only.  Rows that are not JSON objects are ignored by
-    :func:`ledger_events_in_seq_order`; ``state-verify`` still refuses to replay
-    a ledger whose chain is broken.
-    """
+    """True iff one ``QUEUE_ADD`` event in ``ledger/supervision.jsonl`` names it."""
     return ledger_has_event(root, "supervision", "QUEUE_ADD", envelope_id)
 
 
@@ -389,9 +374,8 @@ def replay_task_statuses(root: Path,
                          transitions: list[dict] | None = None) -> dict[str, str]:
     """Fold ``ledger/primary.jsonl`` by task into the expected status.
 
-    With ``transitions``, every lifecycle event outside :data:`TASK_TRANSITIONS`
-    appends one ``illegal_transition`` row; the last-writer-wins fold itself is
-    untouched, and unknown event types are ignored.
+    With ``transitions``, out-of-table events append ``illegal_transition``
+    rows; the last-writer-wins fold and unknown events are untouched.
     """
     states: dict[str, str] = {}
     for event in ledger_events_in_seq_order(root, "primary"):
@@ -424,10 +408,9 @@ def _replay_event(states: dict[str, str], envelope: str, event_type: str,
                   recovered: set[str]) -> tuple[str | None, list[dict]]:
     """PILOT-075: one event's fold target, merge flags and transition rows.
 
-    A recovered ``MERGE`` may follow ``CORRECTION_REQUIRED`` when the envelope
-    already started its merge, and its ``POST_MERGE_FAILED`` keeps ``MERGED``
-    so verification can retry; an ordinary correction-to-merge still yields its
-    ``illegal_transition`` row.
+    A recovered ``MERGE`` may follow ``CORRECTION_REQUIRED`` after a started
+    merge, and its ``POST_MERGE_FAILED`` keeps ``MERGED`` so verification can
+    retry; an ordinary correction-to-merge still yields ``illegal_transition``.
     """
     if event_type == "MERGE_START":
         started.add(envelope)
@@ -512,11 +495,12 @@ def _merge_fact_row(envelope_id, expected, actual) -> dict:
 
 def verified_without_merge_drift(root: Path, states: dict[str, str],
                                  issues: list[dict] | None = None) -> list[dict]:
-    """PILOT-074: verified envelopes that carry no landed merge fact.
+    """PILOT-074/080: verified envelopes with a missing/unattested merge fact.
 
     The ``MERGE``/``MERGE_HISTORICAL`` commit must agree with the envelope
-    (both halves for base-side and 074+), and a base-side commit must have the
-    implementation as second parent.  Rows are appended to ``issues``.
+    (both halves for base-side and 074+), a base-side commit must have the
+    implementation as second parent, and a 081+ MERGE must attest admin or
+    owner approval.  Rows are appended to ``issues``.
     """
     rows = _verified_merge_fact_rows(root, states)
     if issues is not None:
@@ -547,13 +531,14 @@ def _merge_fact_errors(root: Path, envelope_id, payloads: list[dict]) -> list[di
         return []
     _, envelope = _read_json_object(root / "supervision" / "envelopes" / f"{envelope_id}.json")
     env = envelope if isinstance(envelope, dict) else {}
+    attestation = _merge_attestation_errors(env, envelope_id, payloads)
     commits = [payload["merge_commit"].strip() for payload in payloads
                if isinstance(payload.get("merge_commit"), str) and payload["merge_commit"].strip()]
     event_commit = commits[-1] if commits else ""
     env_commit = env.get("merge_commit")
     env_commit = env_commit.strip() if isinstance(env_commit, str) else ""
     if not payloads:
-        return [_merge_fact_row(envelope_id, "MERGE or MERGE_HISTORICAL event", "no merge event")]
+        return [_merge_fact_row(envelope_id, "MERGE or MERGE_HISTORICAL event", "no merge event")] + attestation
     if _strict_merge_fact(env, envelope_id):
         fact_ok = (all(commit == env_commit for commit in commits)
                    and event_commit == env_commit != "")
@@ -561,8 +546,25 @@ def _merge_fact_errors(root: Path, envelope_id, payloads: list[dict]) -> list[di
         fact_ok = bool(event_commit) != bool(env_commit) or event_commit == env_commit != ""
     if not fact_ok:
         return [_merge_fact_row(envelope_id, "ledger merge_commit == envelope merge_commit",
-                                f"ledger={event_commit!r} envelope={env_commit!r}")]
-    return _merge_parent_errors(root, envelope_id, env, event_commit or env_commit)
+                                f"ledger={event_commit!r} envelope={env_commit!r}")] + attestation
+    return _merge_parent_errors(root, envelope_id, env, event_commit or env_commit) + attestation
+
+
+def _merge_attestation_errors(env: dict, envelope_id, payloads: list[dict]) -> list[dict]:
+    """PILOT-080: a 081+ verified envelope must attest how its MERGE landed.
+
+    The pass is ``admin=true`` (audited state-only ``--admin``) or
+    ``owner_approved=true`` (077+ owner gate); a recovered out-of-band merge and
+    a ``MERGE_HISTORICAL`` backfill carry neither.  080 and earlier bootstrap.
+    """
+    number = envelope_number(env) or card_number(envelope_id) or 0
+    if number < PILOT_081:
+        return []
+    if any(p.get("admin") is True or p.get("owner_approved") is True for p in payloads):
+        return []
+    return [{"kind": MERGE_UNATTESTED, "target": envelope_id,
+             "expected": "MERGE with admin=true or owner_approved=true",
+             "actual": "no MERGE event" if not payloads else "unattested"}]
 
 
 def _strict_merge_fact(env: dict, envelope_id) -> bool:

@@ -12,9 +12,9 @@ import subprocess
 import tower_post_merge
 from pathlib import Path
 from tower_common import (
-    DEFAULT_ROOT, PACKAGE_ID_RE, TASK_ID_RE, _force_utf8_stdio, check_package_id,
-    emit, fail, git, git_ok, is_safe_id, jdump, jload, now, repo_relative,
-    resolve_repository,
+    DEFAULT_ROOT, PACKAGE_ID_RE, TASK_ID_RE, MergeBlocked, _force_utf8_stdio,
+    check_package_id, emit, fail, git, git_ok, is_safe_id, jdump, jload, now,
+    repo_relative, resolve_repository,
 )
 from tower_ledger import (
     LedgerLockTimeout, append_supervision_ledger, cmd_task_ids_init,
@@ -1142,6 +1142,11 @@ STATE_ONLY_PREFIXES = ("ledger/", "primary/", "supervision/", "tasks/", "state/"
                        "merge-envelopes/", "command/campaigns/")
 STATE_ONLY_PILOT_DIR = "pilot/"
 STATE_ONLY_SPEC_SUFFIX = ".spec.json"
+# PILOT-080: a *resolved* base tip meaning "the remote proves this ref does not
+# exist" (``ls-remote --exit-code`` = 2).  It only ever matches itself, so an
+# absent base that appears during the checks is still a base move.  A transport
+# failure stays ``""`` (unresolved) and is always refused.
+BASE_ABSENT = "ref-absent"
 
 
 def tower_repo_prefix(root: Path, repo: Path) -> str:
@@ -1188,26 +1193,52 @@ def base_ahead_paths(repo: Path, impl_head: str, base: str = "main",
     """Repo-relative paths ``<remote>/<base>`` gained after the fork point.
 
     PILOT-070: the fork point is ``merge-base(impl_head, tip)`` of the
-    envelope's *implementation* head, never the current ``HEAD``.  At merge time
-    the checkout is the base branch, so ``HEAD`` and ``origin/main`` are usually
-    the same commit: a ``HEAD``-based merge-base makes ``mb == tip`` and the
-    base-ahead policy can never see (or audit) the base-only state commits it
-    exists for.  Using the implementation head instead answers the real
-    question -- what did the base gain after the implementation forked? -- and
-    branch-only code stays out of the diff by construction.
-
-    The fetch is what makes the answer current: a stale remote-tracking ref
-    could hide a code change and wrongly classify the base as state-only.  Any
-    git failure (offline remote, no such branch, unknown implementation head)
-    yields ``[]``: the policy stays dormant and the merge keeps its original
-    up-to-date semantics, so an unverified base can never earn ``--admin``.
+    envelope's *implementation* head, never the current ``HEAD``.  A failed
+    fetch yields ``[]``: the policy stays dormant, so an unverified base can
+    never earn ``--admin``.  PILOT-080 also needs the tip itself; it is
+    returned by :func:`base_ahead_and_tip`.
     """
-    if not impl_head:
-        return []
-    if git(repo, "fetch", "--quiet", remote, base).returncode != 0:
+    return base_ahead_and_tip(repo, impl_head, base, remote)[1]
+
+
+def fetch_base_tip(repo: Path, base: str = "main", remote: str = "origin") -> str:
+    """PILOT-080: fresh ``<remote>/<base>`` tip, ``BASE_ABSENT`` or ``""``.
+
+    A failed fetch is resolved only when the remote proves the ref does not
+    exist (``ls-remote --exit-code`` = 2): absent before and absent after is an
+    unchanged base, while absent -> present during the checks is a move.  An
+    unconfigured remote is likewise "no base anywhere" (the branch push in
+    ``pr_remote_merge`` fails first, before any gh call).  A transport failure
+    leaves ``""``; the gate refuses it on both sides.
+    """
+    if git(repo, "fetch", "--quiet", remote, base).returncode == 0:
+        cp = git(repo, "rev-parse", "FETCH_HEAD")
+        return cp.stdout.strip() if cp.returncode == 0 else ""
+    if git(repo, "remote", "get-url", remote).returncode != 0:
+        return BASE_ABSENT
+    missing = git(repo, "ls-remote", "--exit-code", "--heads", remote, base)
+    return BASE_ABSENT if missing.returncode == 2 else ""
+
+
+def base_ahead_and_tip(repo: Path, impl_head: str, base: str = "main",
+                       remote: str = "origin") -> tuple[str, list[str]]:
+    """PILOT-080: one fetch -> ``(<remote>/<base> tip, base-ahead paths)``.
+
+    The tip is the preflight fact the PR merge re-checks after the checks wait.
+    ``""`` (unresolved) is refused by :func:`base_sync_audit`; ``BASE_ABSENT``
+    is a resolved state with no ahead paths.
+    """
+    tip = fetch_base_tip(repo, base, remote)
+    if not tip or tip == BASE_ABSENT:
+        return tip, []
+    return tip, base_paths_between(repo, impl_head, tip)
+
+
+def base_paths_between(repo: Path, impl_head: str, tip: str) -> list[str]:
+    """Repo-relative paths ``tip`` gained after ``impl_head`` forked from it."""
+    if not impl_head or not tip:
         return []
     try:
-        tip = git_ok(repo, "rev-parse", "FETCH_HEAD")
         common = git_ok(repo, "merge-base", impl_head, tip)
         if common == tip:
             return []
@@ -1255,22 +1286,40 @@ def base_sync_env(root: Path, args) -> dict | None:
     return env if current == str(env.get("base", "main")) else None
 
 
+def base_sync_impl_head(repo: Path, env: dict, args) -> str:
+    """PILOT-070: the envelope implementation head, or a fail-closed exit 2.
+
+    A missing or unresolvable head never falls back to ``HEAD``: that fallback
+    is exactly the bug that made base-ahead return ``[]`` for every merge.
+    """
+    head = env.get("implementation_head_sha")
+    if not isinstance(head, str) or not head.strip():
+        fail([f"envelope {args.envelope} has no implementation_head_sha; "
+              "base-ahead is computed from the envelope implementation head "
+              "and never falls back to HEAD"])
+    head = head.strip()
+    try:
+        git_ok(repo, "rev-parse", "--verify", f"{head}^{{commit}}")
+    except Exception:
+        fail([f"envelope implementation_head_sha {head!r} is not a "
+              f"resolvable commit in {repo}; base-ahead is computed from the "
+              "envelope implementation head and never falls back to HEAD"])
+    return head
+
+
 def base_sync_audit(root: Path, args) -> dict:
-    """PILOT-067/070: refuse or audit ``merge --mode pr`` when the base advanced.
+    """PILOT-067/070/080: refuse or audit ``merge --mode pr`` when base advanced.
 
+    The audit is recorded even when the base did not move: PILOT-080 stores the
+    fetched ``base_tip`` there so the merge can re-check the base after the
+    checks wait, when a stale tip would invalidate its ``--admin`` decision.
     The base-ahead comparison starts at the envelope's
-    ``implementation_head_sha`` (PILOT-070): the current checkout is the base
-    branch, so ``HEAD`` describes the base tip, not the implementation.  A
-    missing or unresolvable implementation head is a fail-closed exit 2 -- never
-    a silent fallback to ``HEAD``, which is exactly the bug that made
-    ``base_ahead_paths`` return ``[]`` for every real merge.
+    ``implementation_head_sha`` (PILOT-070), never the current ``HEAD``; a
+    missing or unresolvable head is a fail-closed exit 2.
 
-    Returns the audit payload (``{}`` when the base did not move) that
-    ``cmd_merge`` persists into the envelope and both merge records, and that
-    ``pr_merge_argv`` requires before it may add ``--admin``.  A base that moved
-    with code/docs exits 2 even with ``--allow-state-ahead``; a state-only base
-    without the flag exits 2 too.  Nothing is written before either refusal, so
-    the queue, the envelope and both ledgers stay untouched.
+    A base that moved with code/docs exits 2 even with ``--allow-state-ahead``;
+    a state-only base without the flag exits 2 too.  Nothing is written before
+    either refusal, so the queue, the envelope and both ledgers stay untouched.
     """
     env = base_sync_env(root, args)
     if env is None:
@@ -1278,21 +1327,15 @@ def base_sync_audit(root: Path, args) -> dict:
     base = str(env.get("base", "main"))
     remote = getattr(args, "remote", None) or "origin"
     repo = resolve_repository(root, env.get("repository"))
-    impl_head = env.get("implementation_head_sha")
-    if not isinstance(impl_head, str) or not impl_head.strip():
-        fail([f"envelope {args.envelope} has no implementation_head_sha; "
-              "base-ahead is computed from the envelope implementation head "
-              "and never falls back to HEAD"])
-    impl_head = impl_head.strip()
-    try:
-        git_ok(repo, "rev-parse", "--verify", f"{impl_head}^{{commit}}")
-    except Exception:
-        fail([f"envelope implementation_head_sha {impl_head!r} is not a "
-              f"resolvable commit in {repo}; base-ahead is computed from the "
-              "envelope implementation head and never falls back to HEAD"])
-    ahead = base_ahead_paths(repo, impl_head, base, remote)
+    impl_head = base_sync_impl_head(repo, env, args)
+    tip, ahead = base_ahead_and_tip(repo, impl_head, base, remote)
+    if not tip:
+        fail([f"cannot resolve a trusted tip for {remote}/{base} (envelope "
+              f"{args.envelope}); the PR merge is refused without a base to "
+              "re-check after the checks wait"])
+    audit = {"base_tip": tip}
     if not ahead:
-        return {}
+        return audit
     state, code = classify_base_paths(ahead, tower_repo_prefix(root, repo))
     if code:
         fail([f"base {remote}/{base} advanced with code/docs changes: "
@@ -1303,17 +1346,47 @@ def base_sync_audit(root: Path, args) -> dict:
         fail([f"base {remote}/{base} advanced with state-only changes: "
               f"{', '.join(state)}; pass --allow-state-ahead to merge with an "
               f"audited --admin, or rebase onto {remote}/{base}"])
-    return {"base_sync": "state-only", "base_ahead_paths": state, "admin": True}
+    audit.update({"base_sync": "state-only", "base_ahead_paths": state,
+                  "admin": True})
+    return audit
+
+
+def require_base_unchanged(repo: Path, env: dict, args) -> None:
+    """PILOT-080: refuse a PR merge whose base tip moved or is untrusted.
+
+    ``--match-head`` pins only the PR head and the preflight tip is up to
+    ``--check-timeout`` old.  The entry layer hands this re-check to
+    ``pr_remote_merge`` through ``args.base_recheck``; it runs after the checks
+    and before ``gh pr merge``, so any movement -- or an empty tip on either
+    side -- blocks with no ``MERGE`` and no ``remote_merged``.
+    """
+    base = str(env.get("base", "main"))
+    remote = getattr(args, "remote", None) or "origin"
+    expected = str((getattr(args, "base_sync_audit", None) or {}).get("base_tip") or "")
+    current = fetch_base_tip(repo, base, remote)
+    if not expected or not current:
+        raise MergeBlocked(
+            "base-toctou", "base-unresolved",
+            f"base {remote}/{base} tip is unresolved: preflight "
+            f"{expected or '(unresolved)'}, now {current or '(unresolved)'}")
+    if current != expected:
+        raise MergeBlocked(
+            "base-toctou", "base-moved",
+            f"base {remote}/{base} moved during the checks wait: preflight "
+            f"{expected}, now {current}")
 
 
 def cmd_merge_with_base_sync(root: Path, args) -> None:
-    """PILOT-067: run the base-sync preflight, then the real merge.
+    """PILOT-067/080: run the base-sync preflight, then the real merge.
 
     The preflight is read-only, so a refusal leaves the queue, the envelope and
     both ledgers exactly as it found them.  The audit it hands over through
-    ``args`` is the only thing that can make ``gh pr merge`` use ``--admin``.
+    ``args`` is the only thing that can make ``gh pr merge`` use ``--admin``;
+    the base-tip re-check is handed over the same way and fails closed when it
+    is missing.
     """
     args.base_sync_audit = base_sync_audit(root, args)
+    args.base_recheck = lambda repo, env: require_base_unchanged(repo, env, args)
     cmd_merge(root, args)
 
 

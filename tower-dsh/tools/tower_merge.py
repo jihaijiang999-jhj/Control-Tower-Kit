@@ -29,7 +29,7 @@ def cmd_merge_check(root: Path, args) -> None:
         fail([f"envelope not found: {args.envelope}"])
     env = jload(env_path)
     # Exact comparison, with no ``str()`` normalisation: a JSON ``42`` is not
-    # the requested id ``"42"``; command-level failures are plain strings.
+    # the requested id ``"42"``.
     declared = env.get("envelope_id")
     if declared != envelope_id:
         fail([f"envelope identity matches request: file declares "
@@ -86,9 +86,7 @@ PR_URL_RE = re.compile(r"^https?://\S+/pull/(\d+)$")
 def parse_created_pr(stdout: str):
     """Parse the PR identity ``gh pr create`` prints as its last line.
 
-    Real ``gh`` has no ``--json`` flag on ``pr create``; it prints the PR URL
-    on stdout.  Returns ``(url, number)`` or ``None`` when the output does not
-    look like a pull-request URL.
+    Real ``gh`` has no ``--json`` on ``pr create``; it prints the PR URL.
     """
     lines = [line.strip() for line in (stdout or "").splitlines() if line.strip()]
     if not lines:
@@ -105,8 +103,8 @@ def run_gh(repo: Path, argv: list[str], *, phase: str,
            timeout: float) -> subprocess.CompletedProcess:
     """Run one ``gh`` invocation with ``repo`` as the working directory.
 
-    Every call is bounded by ``--check-timeout`` and every spawn failure is
-    turned into a :class:`MergeBlocked`; no traceback may escape a merge.
+    Every spawn failure or timeout becomes a :class:`MergeBlocked` with the
+    phase and the bound; no traceback may escape a merge.
     """
     try:
         return subprocess.run(
@@ -123,11 +121,7 @@ def run_gh(repo: Path, argv: list[str], *, phase: str,
 def require_gh_auth(repo: Path, timeout: float) -> None:
     """Fail closed unless ``gh auth status`` reports an authenticated host.
 
-    A merge must never be pinned at ``MERGING`` on a host whose token is
-    missing or expired: real ``gh pr create`` would then fail halfway through.
-    Every failure mode (non-zero exit, spawn error, timeout) becomes a
-    :class:`MergeBlocked` carrying the ``gh auth login`` hint, so no traceback
-    escapes and the queue lands in ``CORRECTION_REQUIRED``.
+    Every failure mode becomes a :class:`MergeBlocked` with the login hint.
     """
     try:
         cp = run_gh(repo, ["auth", "status"], phase="gh-auth", timeout=timeout)
@@ -153,20 +147,17 @@ CHECKS_PENDING_EXIT = 8
 CHECKS_PENDING_RE = re.compile(r"no checks reported", re.IGNORECASE)
 
 def checks_timeout_detail(number: int, timeout: float, last: str) -> str:
-    detail = (f"gh pr checks {number} did not report a usable result within "
-              f"{timeout:g}s")
+    detail = f"gh pr checks {number} did not report a usable result within {timeout:g}s"
     return f"{detail}; last output: {last}" if last else detail
 
 def wait_for_checks(repo: Path, number: int, timeout: float,
                     interval: float) -> None:
     """Watch the PR checks until they are green, tolerating registration lag.
 
-    The retry loop is deliberately narrow: only "checks pending" is transient.
-    That state is recognised from the ``gh`` exit code (8, documented by
-    ``gh pr checks --help``) or, for older builds, from the exact phrase
-    "no checks reported".  Any other non-zero exit is a real CI failure and
-    blocks the merge immediately.  Each invocation gets the time left on the
-    single ``--check-timeout`` deadline, so the whole gate stays bounded.
+    Only "checks pending" (exit code 8 or the phrase "no checks reported") is
+    transient; any other non-zero exit blocks immediately.  Each invocation
+    gets the time left on the single ``--check-timeout`` deadline, so the whole
+    gate stays bounded.
     """
     argv = ["pr", "checks", str(number), "--watch", "--fail-fast"]
     deadline = time.monotonic() + timeout
@@ -227,17 +218,31 @@ def pr_merge_argv(number: int, match_head: str, args) -> list[str]:
     return ["pr", "merge", str(number), "--merge", "--match-head-commit",
             match_head] + (["--admin"] if audit.get("admin") is True else [])
 
-def owner_approval_gate(repo: Path, env: dict, number: int, args,
-                        timeout: float) -> None:
-    """PILOT-076: a 077+ PR is merged only after the entry layer's owner check.
+def run_base_recheck(repo: Path, env: dict, args) -> None:
+    """PILOT-080: run the entry layer's base-tip re-check, or block if missing.
 
-    ``args.owner_approval`` is the checker ``tower_cli`` hands over; a refusal
-    raises :class:`MergeBlocked` before ``gh pr merge``, so the queue lands in
-    ``CORRECTION_REQUIRED`` with a ``MERGE_BLOCKED`` event and no ``MERGE``.
+    The CLI installs the checker unconditionally; a direct call that never ran
+    the preflight has no recorded tip, so it keeps the legacy path.  A
+    preflighted merge whose checker is missing fails closed.
+    """
+    check = getattr(args, "base_recheck", None)
+    if check is None:
+        if getattr(args, "base_sync_audit", None) is None:
+            return
+        raise MergeBlocked("base-toctou", "unconfigured",
+                           "the base-tip re-check is not configured")
+    check(repo, env)
+
+def owner_approval_gate(repo: Path, env: dict, number: int, args,
+                        timeout: float) -> bool:
+    """PILOT-076: a 077+ PR is merged only after the owner's APPROVED review.
+
+    A refusal raises :class:`MergeBlocked` before ``gh pr merge`` with a
+    ``MERGE_BLOCKED`` event and no ``MERGE``; a pass returns ``True``.
     """
     match = re.search(r"(\d+)$", str(env.get("task") or ""))
     if match is None or int(match.group(1)) < 77:
-        return
+        return False
     check = getattr(args, "owner_approval", None)
     if check is None:
         raise MergeBlocked("owner-approval", "unconfigured",
@@ -249,10 +254,11 @@ def owner_approval_gate(repo: Path, env: dict, number: int, args,
     errors = check(cp.stdout or "")
     if errors:
         raise MergeBlocked("owner-approval", "approval", "; ".join(errors))
+    return True
 
 def pr_merge_ledger_keys(env: dict) -> tuple[str, ...]:
     """PR merge ledger fields, plus the base-sync audit when it was recorded."""
-    audit = ("base_sync", "base_ahead_paths", "admin")
+    audit = ("base_sync", "base_ahead_paths", "admin", "base_tip")
     return ("merge_mode", "pr_number", "pr_url") + tuple(k for k in audit if k in env)
 
 def pr_remote_merge(repo: Path, env: dict, args) -> dict:
@@ -267,19 +273,16 @@ def pr_remote_merge(repo: Path, env: dict, args) -> dict:
     remote = getattr(args, "remote", None) or "origin"
     timeout = int(getattr(args, "check_timeout", 900) or 900)
     interval = float(getattr(args, "check_interval", 10) or 10)
-    if interval <= 0:
-        interval = 1.0
+    interval = interval if interval > 0 else 1.0
     # 1. push the envelope branch; its head is the PR head (checked below).
     require_git(repo, "push", "push", remote, branch)
     match_head = pr_merge_head(repo, env)
 
     # 2. open the PR: real gh has no ``--json`` here and prints the URL only.
-    body = (
-        f"Tower merge envelope {args.envelope} for task {env.get('task')}.\n\n"
-        f"- implementation: {env.get('implementation_head_sha')}\n"
-        f"- envelope head: {env.get('envelope_head_sha')}\n"
-        f"- supervisor: {args.supervisor}\n"
-    )
+    body = (f"Tower merge envelope {args.envelope} for task {env.get('task')}.\n\n"
+            f"- implementation: {env.get('implementation_head_sha')}\n"
+            f"- envelope head: {env.get('envelope_head_sha')}\n"
+            f"- supervisor: {args.supervisor}\n")
     cp = run_gh(repo, ["pr", "create", "--base", base, "--head", branch,
                        "--title", f"merge: {env.get('task')} ({args.envelope})",
                        "--body", body],
@@ -312,18 +315,17 @@ def pr_remote_merge(repo: Path, env: dict, args) -> dict:
                 f"{(cp.stdout or '')}{(cp.stderr or '')}".strip())
         url, number = parsed
 
-    # 3. CI gate, bounded by --check-timeout; a PR whose checks have not
-    #    registered yet is retried until that deadline.
+    # 3. CI gate, bounded by --check-timeout (unregistered checks are retried).
     wait_for_checks(repo, number, timeout, interval)
 
-    # 4. merge the PR once the checks are green; --match-head-commit pins the
-    #    real head.  A 076+ card also needs the owner's APPROVED review first.
-    owner_approval_gate(repo, env, number, args, timeout)
+    # 4. the entry-supplied base re-check blocks a moved or unresolved tip.
+    run_base_recheck(repo, env, args)
+    owner_approved = owner_approval_gate(repo, env, number, args, timeout)
     cp = run_gh(repo, pr_merge_argv(number, match_head, args),
                 phase="pr-merge", timeout=timeout)
     if cp.returncode != 0:
         raise MergeBlocked("pr-merge", "merge", command_failure(cp))
-    return {"pr_number": number, "pr_url": url}
+    return {"pr_number": number, "pr_url": url, "owner_approved": owner_approved}
 
 def pr_fast_forward(repo: Path, env: dict, args) -> str:
     """Steps 5-6: fetch the merged base, require a fast-forward, return HEAD."""
@@ -337,8 +339,7 @@ def block_pr_merge(root: Path, args, env: dict, env_path: Path, queue: dict,
                    entry: dict, phase: str, reason: str, detail: str) -> None:
     """Record a blocked PR merge: both the entry and the envelope need correction.
 
-    ``MERGED`` is never written on this path; only ``CORRECTION_REQUIRED`` plus
-    a ``MERGE_BLOCKED`` ledger event naming the failing ``phase``.
+    Only ``CORRECTION_REQUIRED`` plus a ``MERGE_BLOCKED`` event naming ``phase``.
     """
     entry["status"] = "CORRECTION_REQUIRED"
     save_queue(root, queue)
@@ -355,10 +356,9 @@ def merge_queue_errors(root: Path, env: dict, envelope_id: str,
                        entry: dict | None) -> list[str]:
     """Envelope/queue preconditions checked after both files are read.
 
-    The entry must be queued and still ``WAITING``/``CORRECTION_REQUIRED`` (a
-    failed merge marks it for correction and the retry reuses the same entry).
-    The envelope file must not be a ``DRAFT`` that a re-envelope reset; see
-    :func:`envelope_remerge_errors` for why the first envelope stays exempt.
+    The entry must be queued and still ``WAITING``/``CORRECTION_REQUIRED``; the
+    envelope file must not be a ``DRAFT`` that a re-envelope reset (see
+    :func:`envelope_remerge_errors` for the first-envelope exemption).
     """
     if entry is None:
         return [f"envelope not queued: {envelope_id}"]
@@ -500,13 +500,12 @@ def cmd_merge(root: Path, args) -> None:
                 env.update({
                     "pr_number": identity["pr_number"],
                     "pr_url": identity["pr_url"],
-                    "remote_merged": True,
-                    "remote_merged_at": now(),
+                    "remote_merged": True, "remote_merged_at": now(),
+                    "owner_approved": identity["owner_approved"],
                     **(getattr(args, "base_sync_audit", None) or {}),
                 })
-                # Persist the remote half before touching the local branch: if
-                # the fast-forward fails, the retry knows the PR is merged and
-                # block_pr_merge() must never discard these fields.
+                # Persist the remote half first: a failed fast-forward must not
+                # discard the fact that the PR is already merged.
                 jdump(env_path, env)
             merge_commit = pr_fast_forward(repo, env, args)
         except MergeBlocked as exc:
@@ -559,6 +558,9 @@ def cmd_merge(root: Path, args) -> None:
         for key in pr_merge_ledger_keys(env):
             ledger_entry[key] = env[key]
             merge_payload[key] = env[key]
+        # PILOT-080: every PR merge attests how it merged, audited or not.
+        merge_payload["admin"] = env.get("admin") is True
+        merge_payload["owner_approved"] = env.get("owner_approved") is True
     add_merge_ledger(root, ledger_entry)
     append_supervision_ledger(root, "MERGE", "supervision", merge_payload)
     emit({"ok": True, "envelope": args.envelope, "status": "MERGED",
@@ -568,10 +570,8 @@ def write_task_merge_record(root: Path, env: dict, envelope_id: str,
                             checks: list[dict]) -> Path | None:
     """Write ``tasks/<id>/MERGE.md`` for a verified merge.
 
-    The closeout points at this file; it records the envelope, the
-    implementation head, the merge commit, the verification time and the
-    post-merge checks (all checks must pass on success) so a task's completion
-    is evidenced by ``POST_MERGE_VERIFIED`` rather than by the merge alone.
+    Heads, merge commit and post-merge checks; completion is evidenced by
+    ``POST_MERGE_VERIFIED``, not the merge alone.
     """
     task_id = str(env.get("task") or "")
     if not is_safe_id(task_id, TASK_ID_RE):
