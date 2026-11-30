@@ -1,4 +1,4 @@
-"""PILOT-067: the base-sync policy of ``merge --mode pr``.
+﻿"""PILOT-067: the base-sync policy of ``merge --mode pr``.
 
 065/066 hit "head branch not up to date" after the base advanced and kept the
 review head continuous by merging with ``gh pr merge --admin`` -- a bypass with
@@ -15,17 +15,14 @@ touches ``gh``:
   rebase and the re-review, and never allows ``--admin``;
 * the review head stays bound to the envelope implementation head throughout.
 
-PILOT-068 adds the base-side ``merge-envelopes/`` directory to that whitelist:
-the envelope is committed to the base branch before the PR exists, so a base
-that only gained ``tower-dsh/merge-envelopes/ENV-*.json`` plus tower state is
-still the audited state-only case, while ``tools/``, ``arch/``,
-``EVENT_CATALOG.json``, ``pilot/`` and root docs stay code/docs.
-
-PILOT-073 narrows "``pilot/`` stays code/docs": the two *bookkeeping* inputs of
-a card -- ``pilot/<card>.spec.json`` (top level only) and
-``command/campaigns/**`` -- are state.  They were the 071 base-ahead that forced
-a direct ``gh --admin``; every other ``pilot/`` path (worktrees, evidence,
-deeper spec copies) and ``tools/``/``arch/`` stay code/docs even with the flag.
+PILOT-068 added the base-side ``merge-envelopes/`` directory to that whitelist;
+PILOT-073 added ``pilot/*.spec.json`` and ``command/campaigns/**``.  PILOT-081
+(P0-4) removes all of them again: those are governance artifacts, so a base
+that gained a TASK/REVIEW/ACCEPTANCE/evidence file, a state/ baseline, a pilot
+spec or an *older* card's envelope must go through PR code review instead of an
+audited ``--admin``.  The only envelope still allowed is this request's own
+``supervision/envelopes/<args.envelope>.json``; see
+``test_state_only_whitelist`` for the exhaustive matrix.
 
 The fixture is the PILOT-058 kit (a throw-away repository, a bare origin and an
 offline ``gh`` stub injected through ``TOWERCTL_GH``), so no network, token or
@@ -59,15 +56,19 @@ ENVELOPE = review_gate.ENVELOPE
 TASK = review_gate.TASK
 BASE = review_gate.BASE
 BRANCH = review_gate.BRANCH
-STATE_PATH = "tower-dsh/ledger/BASE-SYNC-STATE.json"
+STATE_PATH = "tower-dsh/ledger/BASE-SYNC-STATE.jsonl"
 CODE_PATH = "tower-dsh/tools/base_sync_probe.py"
 TOOLS_PATH = "tower-dsh/tools/tower_cli.py"
 SPEC_PATH = "tower-dsh/pilot/PILOT-073.spec.json"
 CAMPAIGN_PATH = "tower-dsh/command/campaigns/C-2026-Q4-04.md"
+# PILOT-081: the base-side envelope *commit* is ``merge-envelopes/<ENV>.json``
+# (envelope_new validates exactly that path) and is code again; only the live
+# ``supervision/envelopes/<ENV>.json`` record of *this request* is state.
+ENVELOPE_REPO_PATH = "tower-dsh/merge-envelopes/ENV-REVIEW-058.json"
+LIVE_ENVELOPE_PATH = "tower-dsh/supervision/envelopes/ENV-REVIEW-058.json"
+OTHER_ENVELOPE_PATH = "tower-dsh/supervision/envelopes/ENV-OTHER-999.json"
 ENVELOPE_PATH = "tower-dsh/merge-envelopes/ENV-PILOT-068.json"
 ROOT_ENVELOPE_PATH = "merge-envelopes/ENV-PILOT-068.json"
-# The base-side envelope sits under the tower prefix of the kit repository.
-ENVELOPE_REPO_PATH = "tower-dsh/merge-envelopes/ENV-REVIEW-058.json"
 BRANCH_CODE_PATH = "feature.txt"
 REVIEW_CHECK = review_gate.REVIEW_CHECK
 ok = review_gate.ok
@@ -102,15 +103,23 @@ class _BaseSyncKit(review_gate.ReviewGateKitCase):
         return self.advance_base_paths([path], text)
 
     def advance_base_paths(self, paths: list[str],
-                           text: str = "base advance\n") -> str:
+                           text: str = "base advance\n",
+                           text_paths: list[str] | None = None,
+                           keep: tuple[str, ...] = ()) -> str:
         """Publish one base-only commit touching ``paths``, then rewind local.
 
         The commit is built on a throw-away branch, pushed straight to the bare
         origin's ``main`` and the local checkout returned to the old base, which
         is exactly the "base moved after the branch was cut" shape.
+
+        ``text_paths`` limits the placeholder write (an already-existing file
+        such as the live envelope is committed with its own bytes); ``keep``
+        restores those paths to the rewound worktree, because the merge still
+        has to read the envelope it is for.
         """
+        text_paths = list(paths) if text_paths is None else text_paths
         ok(run_git(self.kit, "checkout", "-b", "base-ahead"))
-        for path in paths:
+        for path in text_paths:
             target = self.kit / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
@@ -120,7 +129,19 @@ class _BaseSyncKit(review_gate.ReviewGateKitCase):
         sha = run_git(self.kit, "rev-parse", "HEAD").stdout.strip()
         ok(run_git(self.kit, "push", "origin", "base-ahead:main"))
         ok(run_git(self.kit, "checkout", BASE))
+        for path in keep:
+            target = self.kit / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                run_git(self.kit, "show", f"base-ahead:{path}").stdout,
+                encoding="utf-8")
         return sha
+
+    def advance_live_envelope(self, *extra_paths: str) -> str:
+        """Base advance with this card's live envelope plus extra paths."""
+        paths = [LIVE_ENVELOPE_PATH, *extra_paths]
+        return self.advance_base_paths(
+            paths, text_paths=list(extra_paths), keep=(LIVE_ENVELOPE_PATH,))
 
     # -- commands and state ----------------------------------------------
     def gh_env(self) -> dict:
@@ -251,10 +272,10 @@ class BaseSyncKitCase(_BaseSyncKit):
                           if event.startswith("MERGE")], events)
         self.assertFalse(self.gh_log.exists())
 
-    # -- 5. base-side envelope joins state-only (PILOT-068) ---------------
+    # -- 5. this card's envelope joins state-only (PILOT-081) -------------
     def test_envelope_and_state_base_with_flag_is_audited_admin(self) -> None:
         self.promote_reviewed_envelope()
-        self.advance_base_paths([STATE_PATH, ENVELOPE_PATH])
+        self.advance_live_envelope(STATE_PATH)
         cp = self.run_merge("--allow-state-ahead")
         self.assertEqual(cp.returncode, 0, msg=cp.stdout + cp.stderr)
         argv = self.merge_argv()
@@ -264,41 +285,45 @@ class BaseSyncKitCase(_BaseSyncKit):
         envelope = self.envelope_state()
         self.assertEqual(envelope["status"], "MERGED")
         self.assertEqual(envelope["base_sync"], "state-only")
-        self.assertEqual(envelope["base_ahead_paths"], [STATE_PATH, ENVELOPE_PATH])
-        self.assertIn(ENVELOPE_PATH, envelope["base_ahead_paths"])
+        ahead = [STATE_PATH, LIVE_ENVELOPE_PATH]
+        self.assertEqual(envelope["base_ahead_paths"], ahead)
+        self.assertIn(LIVE_ENVELOPE_PATH, envelope["base_ahead_paths"])
         self.assertIs(envelope["admin"], True)
         entry = self.merge_ledger_entry()
         self.assertEqual(entry["base_sync"], "state-only")
-        self.assertEqual(entry["base_ahead_paths"], [STATE_PATH, ENVELOPE_PATH])
+        self.assertEqual(entry["base_ahead_paths"], ahead)
         self.assertIs(entry["admin"], True)
         payload = self.merge_payload()
         self.assertEqual(payload["base_sync"], "state-only")
-        self.assertEqual(payload["base_ahead_paths"], [STATE_PATH, ENVELOPE_PATH])
+        self.assertEqual(payload["base_ahead_paths"], ahead)
         self.assertIs(payload["admin"], True)
 
-    # -- 6. envelope-only base without the flag (PILOT-068) ---------------
+    # -- 6. envelope-only base without the flag (PILOT-081) ---------------
     def test_envelope_only_base_without_flag_is_refused(self) -> None:
         self.promote_reviewed_envelope()
-        self.advance_base(ENVELOPE_PATH)
+        self.advance_live_envelope()
         cp = self.run_merge()
         self.assertEqual(cp.returncode, 2, msg=cp.stdout + cp.stderr)
         errors = json.loads(cp.stdout)["errors"]
         self.assertTrue(any("--allow-state-ahead" in error for error in errors),
                         errors)
-        self.assertTrue(any(ENVELOPE_PATH in error for error in errors), errors)
+        self.assertTrue(any(LIVE_ENVELOPE_PATH in error for error in errors),
+                        errors)
         self.assertEqual(self.envelope_state()["status"], "DRAFT")
         self.assertEqual(self.queue_status(), "WAITING")
         self.assertFalse(self.gh_log.exists())
 
-    # -- 7. tools/ stays code even with the flag (PILOT-068) --------------
+    # -- 7. tools/ stays code even with the flag (PILOT-081) --------------
     def test_tools_code_base_is_refused_even_with_the_flag(self) -> None:
         self.promote_reviewed_envelope()
-        self.advance_base_paths([TOOLS_PATH, ENVELOPE_PATH])
+        self.advance_live_envelope(TOOLS_PATH)
         cp = self.run_merge("--allow-state-ahead")
         self.assertEqual(cp.returncode, 2, msg=cp.stdout + cp.stderr)
         errors = json.loads(cp.stdout)["errors"]
         self.assertTrue(any(TOOLS_PATH in error for error in errors), errors)
-        self.assertFalse(any(ENVELOPE_PATH in error for error in errors), errors)
+        self.assertFalse(any(LIVE_ENVELOPE_PATH in error for error in errors),
+                         errors)
+        self.assertFalse(any(STATE_PATH in error for error in errors), errors)
         blob = cp.stdout + cp.stderr
         self.assertIn("git rebase origin/main", blob)
         self.assertIn("--admin is never allowed", blob)
@@ -306,22 +331,33 @@ class BaseSyncKitCase(_BaseSyncKit):
         self.assertEqual(self.queue_status(), "WAITING")
         self.assertFalse(self.gh_log.exists())
 
-    # -- 8. spec + campaign base advance is state, not code (PILOT-073) ----
-    def test_spec_and_campaign_base_with_flag_is_audited_admin(self) -> None:
+    # -- 8. governance inputs are code again (PILOT-081) ------------------
+    def test_spec_and_campaign_base_advance_is_refused_as_code(self) -> None:
         self.promote_reviewed_envelope()
         self.advance_base_paths([SPEC_PATH, CAMPAIGN_PATH])
         cp = self.run_merge("--allow-state-ahead")
-        self.assertEqual(cp.returncode, 0, msg=cp.stdout + cp.stderr)
-        self.assertIn("--admin", self.merge_argv())
-        envelope = self.envelope_state()
-        self.assertEqual(envelope["status"], "MERGED")
-        self.assertEqual(envelope["base_sync"], "state-only")
-        self.assertEqual(envelope["base_ahead_paths"],
-                         [CAMPAIGN_PATH, SPEC_PATH])
-        self.assertIs(envelope["admin"], True)
+        self.assertEqual(cp.returncode, 2, msg=cp.stdout + cp.stderr)
+        errors = json.loads(cp.stdout)["errors"]
+        self.assertIn(SPEC_PATH, errors[0])
+        self.assertIn(CAMPAIGN_PATH, errors[0])
+        blob = cp.stdout + cp.stderr
+        self.assertIn("git rebase origin/main", blob)
+        self.assertIn("--admin is never allowed", blob)
+        self.assertEqual(self.envelope_state()["status"], "DRAFT")
+        self.assertEqual(self.queue_status(), "WAITING")
+        self.assertFalse(self.gh_log.exists())
 
-    def test_spec_base_advance_without_the_flag_is_refused(self) -> None:
-        self.assert_state_ahead_refused(SPEC_PATH)
+    def test_spec_base_advance_without_the_flag_is_refused_as_code(self) -> None:
+        self.promote_reviewed_envelope()
+        self.advance_base(SPEC_PATH)
+        cp = self.run_merge()
+        self.assertEqual(cp.returncode, 2, msg=cp.stdout + cp.stderr)
+        errors = json.loads(cp.stdout)["errors"]
+        self.assertIn(SPEC_PATH, errors[0])
+        self.assertIn("code/docs changes", errors[0])
+        self.assertEqual(self.envelope_state()["status"], "DRAFT")
+        self.assertEqual(self.queue_status(), "WAITING")
+        self.assertFalse(self.gh_log.exists())
 
     # -- 9. the review stays bound to the implementation ------------------
     def test_review_head_stays_bound_to_the_envelope_implementation(self) -> None:
@@ -371,16 +407,29 @@ class EnvelopeHeadBaseCase(_BaseSyncKit):
 
     def promote_base_side(self) -> None:
         """checkback -> accept -> base-side envelope -> queue (063 + 058)."""
-        cp = self.checkback("--head", self.implementation_head,
-                            "--base", self.base_sha)
-        self.assertEqual(cp.returncode, 0, msg=cp.stdout + cp.stderr)
-        cp = self.cli("accept", "--task", TASK, "--decision", "D-070")
-        self.assertEqual(cp.returncode, 0, msg=cp.stdout + cp.stderr)
+        # 1. The base-side envelope commit: envelope_new validates that the
+        # recorded commit changes exactly the path the payload names
+        # (``merge-envelopes/<ENV>.json``).
         write_json(self.kit / ENVELOPE_REPO_PATH, {"envelope_id": ENVELOPE})
         ok(run_git(self.kit, "add", "--", ENVELOPE_REPO_PATH))
         ok(run_git(self.kit, "-c", "commit.gpgsign=false", "commit",
                    "-m", "base-side envelope"))
         self.envelope_head = run_git(self.kit, "rev-parse", "HEAD").stdout.strip()
+        # 2. PILOT-081: that commit is code, so re-root the implementation on
+        # it.  Only *later* base state may still ride the audited --admin; this
+        # keeps the PILOT-070 "HEAD is the base tip, implementation behind"
+        # shape without smuggling a governance file through the whitelist.
+        ok(run_git(self.kit, "checkout", BRANCH))
+        ok(run_git(self.kit, "-c", "commit.gpgsign=false", "rebase", "--onto",
+                   self.envelope_head, self.base_sha))
+        self.implementation_head = run_git(
+            self.kit, "rev-parse", "HEAD").stdout.strip()
+        ok(run_git(self.kit, "checkout", BASE))
+        cp = self.checkback("--head", self.implementation_head,
+                            "--base", self.base_sha)
+        self.assertEqual(cp.returncode, 0, msg=cp.stdout + cp.stderr)
+        cp = self.cli("accept", "--task", TASK, "--decision", "D-070")
+        self.assertEqual(cp.returncode, 0, msg=cp.stdout + cp.stderr)
         write_json(self.root / "envelope.json", self.payload())
         cp = self.cli("envelope-new", "--task", TASK,
                       "--file", str(self.root / "envelope.json"), "--base-side")
@@ -438,10 +487,10 @@ class EnvelopeHeadBaseCase(_BaseSyncKit):
         self.assertEqual(head, tip)
         self.assertEqual(run_git(self.kit, "merge-base", "HEAD", tip)
                          .stdout.strip(), tip)
-        # ... while the implementation head still sees the base-only commits.
+        # ... while the implementation head still sees the base-only state.
         self.assertEqual(
             tower_cli.base_ahead_paths(self.kit, self.implementation_head),
-            [STATE_PATH, ENVELOPE_REPO_PATH])
+            [STATE_PATH])
         merge_commit = self.preview_merge(ahead)
         cp = self.run_merge("--allow-state-ahead")
         self.assertEqual(cp.returncode, 0, msg=cp.stdout + cp.stderr)
@@ -453,8 +502,7 @@ class EnvelopeHeadBaseCase(_BaseSyncKit):
         self.assertEqual(envelope["status"], "MERGED")
         self.assertEqual(envelope["merge_commit"], merge_commit)
         self.assertEqual(envelope["base_sync"], "state-only")
-        self.assertIn(STATE_PATH, envelope["base_ahead_paths"])
-        self.assertIn(ENVELOPE_REPO_PATH, envelope["base_ahead_paths"])
+        self.assertEqual(envelope["base_ahead_paths"], [STATE_PATH])
         self.assertNotIn(BRANCH_CODE_PATH, envelope["base_ahead_paths"])
         self.assertIs(envelope["admin"], True)
         entry = self.merge_ledger_entry()
@@ -516,70 +564,6 @@ class EnvelopeHeadBaseCase(_BaseSyncKit):
         self.assertIn("envelope not found", cp.stdout)
         self.assertFalse(self.gh_log.exists())
 
-
-class BasePathClassificationCase(unittest.TestCase):
-    """The whitelist is exact; anything unrecognised falls to code/docs."""
-
-    def test_state_paths_and_code_paths_split_by_prefix(self) -> None:
-        state_paths = ["tower-dsh/ledger/primary.jsonl",
-                       "tower-dsh/primary/CURRENT_STATE.json",
-                       "tower-dsh/supervision/CURRENT_STATE.json",
-                       "tower-dsh/tasks/PILOT-067/TASK.md",
-                       "tower-dsh/state/PROFILE-TOWER-DSH.md",
-                       "tower-dsh/merge-envelopes/ENV-PILOT-068.json",
-                       "tower-dsh/pilot/PILOT-071.spec.json",
-                       "tower-dsh/pilot/PILOT-073.spec.json",
-                       "tower-dsh/command/campaigns/C-2026-Q4-04.md"]
-        code_paths = ["tower-dsh/tools/tower_merge.py",
-                      "tower-dsh/arch/ADR-0009-delivery-trust.md",
-                      "tower-dsh/EVENT_CATALOG.json",
-                      "tower-dsh/pilot/PILOT-067.md",
-                      "tower-dsh/pilot/PILOT-073.spec.json.bak",
-                      "tower-dsh/pilot/worktrees/PILOT-071/tower-dsh/tools/tower_cli.py",
-                      "tower-dsh/command/campaigns.md",
-                      "tower-dsh/README.md",
-                      "control-tower/README.md",
-                      "merge-envelopes/ENV-PILOT-068.json"]
-        state, code = tower_cli.classify_base_paths(state_paths + code_paths,
-                                                    "tower-dsh/")
-        self.assertEqual(state, state_paths)
-        self.assertEqual(code, code_paths)
-
-    def test_whitelist_wins_only_inside_the_tower_prefix(self) -> None:
-        # A ``ledger/`` directory outside the tower root is not tower state.
-        state, code = tower_cli.classify_base_paths(
-            ["ledger/primary.jsonl", "primary/CURRENT_STATE.json"], "")
-        self.assertEqual(state, ["ledger/primary.jsonl",
-                                 "primary/CURRENT_STATE.json"])
-        self.assertEqual(code, [])
-        state, code = tower_cli.classify_base_paths(
-            ["control-tower/ledger/primary.jsonl"], "tower-dsh/")
-        self.assertEqual(state, [])
-        self.assertEqual(code, ["control-tower/ledger/primary.jsonl"])
-        # ... and neither is a ``merge-envelopes/`` directory outside the tower.
-        state, code = tower_cli.classify_base_paths(
-            [ROOT_ENVELOPE_PATH, "control-tower/merge-envelopes/ENV.json"],
-            "tower-dsh/")
-        self.assertEqual(state, [])
-        self.assertEqual(code, [ROOT_ENVELOPE_PATH,
-                                "control-tower/merge-envelopes/ENV.json"])
-
-    def test_pilot_spec_and_campaign_are_state_only_inside_the_tower(self) -> None:
-        # PILOT-073: the spec/campaign pair is exactly what 071 lost.
-        state, code = tower_cli.classify_base_paths(
-            ["tower-dsh/pilot/PILOT-071.spec.json",
-             "tower-dsh/command/campaigns/C-2026-Q4-04.md"], "tower-dsh/")
-        self.assertEqual(state, ["tower-dsh/pilot/PILOT-071.spec.json",
-                                 "tower-dsh/command/campaigns/C-2026-Q4-04.md"])
-        self.assertEqual(code, [])
-        # Only the top-level ``pilot/<card>.spec.json`` spelling is state: a
-        # second level or another suffix stays code (the flag never widens it).
-        state, code = tower_cli.classify_base_paths(
-            ["tower-dsh/pilot/nested/PILOT-071.spec.json",
-             "tower-dsh/pilot/PILOT-071.spec.json.orig"], "tower-dsh/")
-        self.assertEqual(state, [])
-        self.assertEqual(code, ["tower-dsh/pilot/nested/PILOT-071.spec.json",
-                                "tower-dsh/pilot/PILOT-071.spec.json.orig"])
 
 
 class PrMergeArgvCase(unittest.TestCase):

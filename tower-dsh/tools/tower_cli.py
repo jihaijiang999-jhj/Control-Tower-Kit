@@ -1119,9 +1119,11 @@ def base_sync_layer_parsers(
                 "--allow-state-ahead", dest="allow_state_ahead",
                 action="store_true",
                 help="allow an audited --admin merge when the base advanced "
-                     "with state-only paths only (ledger/primary/supervision/"
-                     "tasks/state/merge-envelopes, plus pilot/*.spec.json and "
-                     "command/campaigns/**)")
+                     "with state-only paths only (ledger/<name>.jsonl direct "
+                     "children, supervision/MERGE_QUEUE.json, both "
+                     "CURRENT_STATE.json files, primary/ and "
+                     "supervision/registries/, and this card's "
+                     "supervision/envelopes/<ENV>.json)")
     return parser
 
 
@@ -1129,19 +1131,24 @@ def base_sync_layer_parsers(
 # usually lives in a sub-directory of the merge repository ("repository": ".."),
 # so base-only paths are classified after stripping that prefix; anything
 # outside it is code/docs by default.
-# PILOT-068: ``merge-envelopes/`` joins the whitelist.  A base-side envelope is
-# committed straight to the base branch before the PR exists (063/065/066/067),
-# so its appearance is state, not a code change; without this entry the
-# audited ``--allow-state-ahead`` path could never be used for its own envelope.
-# PILOT-073: the two *bookkeeping* inputs of a card join it as well --
-# ``pilot/*.spec.json`` (exactly one level below ``pilot/``) and
-# ``command/campaigns/**``.  They are card metadata, not code: rejecting them
-# forced the 071 direct-admin bypass.  ``pilot/`` itself is not widened:
-# worktrees, evidence, task cards and any deeper spec copy stay code/docs.
-STATE_ONLY_PREFIXES = ("ledger/", "primary/", "supervision/", "tasks/", "state/",
-                       "merge-envelopes/", "command/campaigns/")
-STATE_ONLY_PILOT_DIR = "pilot/"
-STATE_ONLY_SPEC_SUFFIX = ".spec.json"
+# PILOT-081 (P0-4): state-only is the *delivery trust root* and nothing else.
+# 068/073 had let the governance artifacts themselves ride an audited
+# ``--admin``: ``tasks/`` (TASK.md, REVIEW, ACCEPTANCE, evidence),
+# ``state/`` (AUTHORITY.json, SHAPE-BASELINE.json), ``pilot/*.spec.json``,
+# ``merge-envelopes/`` and ``command/campaigns/**`` all bypassed PR code
+# review.  Only the direct append-only ledgers (``ledger/<name>.jsonl``), the
+# merge queue, the two CURRENT_STATE files, the four registries and *this
+# card's* envelope survive here; every other path is code/docs and
+# ``base_sync_audit`` exits 2 for it.
+STATE_ONLY_PREFIXES = ("ledger/",
+                       "supervision/MERGE_QUEUE.json",
+                       "primary/CURRENT_STATE.json",
+                       "supervision/CURRENT_STATE.json",
+                       "primary/registries/",
+                       "supervision/registries/")
+STATE_ONLY_LEDGER_DIR = "ledger/"
+STATE_ONLY_LEDGER_SUFFIX = ".jsonl"
+STATE_ONLY_ENVELOPE_DIR = "supervision/envelopes/"
 # PILOT-080: a *resolved* base tip meaning "the remote proves this ref does not
 # exist" (``ls-remote --exit-code`` = 2).  It only ever matches itself, so an
 # absent base that appears during the checks is still a base move.  A transport
@@ -1155,33 +1162,74 @@ def tower_repo_prefix(root: Path, repo: Path) -> str:
     return f"{relative}/" if relative else ""
 
 
-def pilot_spec_base_path(inside: str) -> bool:
-    """True for ``pilot/<card>.spec.json`` only -- never a deeper copy."""
-    if not inside.startswith(STATE_ONLY_PILOT_DIR):
+def state_only_ledger_path(inside: str) -> bool:
+    """PILOT-081: exactly ``ledger/<name>.jsonl`` -- a direct child only.
+
+    The ledger guard (PILOT-079) only ever reads the direct ``*.jsonl`` files
+    of ``ledger/``; anything nested below it (``ledger/sub/evil.jsonl``) is a
+    new, unguarded artifact and must stay code/docs.  ``name`` is one path
+    component: no ``/`` and at least one character before the suffix.
+    """
+    if not inside.startswith(STATE_ONLY_LEDGER_DIR):
         return False
-    name = inside[len(STATE_ONLY_PILOT_DIR):]
-    return "/" not in name and name.endswith(STATE_ONLY_SPEC_SUFFIX)
+    name = inside[len(STATE_ONLY_LEDGER_DIR):]
+    return ("/" not in name
+            and name.endswith(STATE_ONLY_LEDGER_SUFFIX)
+            and len(name) > len(STATE_ONLY_LEDGER_SUFFIX))
 
 
-def classify_base_paths(paths: list[str], prefix: str) -> tuple[list[str], list[str]]:
+def state_only_base_path(inside: str, envelope_id: str) -> bool:
+    """True when a tower-relative path is base-sync state (PILOT-081).
+
+    ``ledger/`` only matches a direct ``ledger/<name>.jsonl``.  The registry
+    entries end in ``/`` and match as a prefix.  File entries match exactly --
+    a ``MERGE_QUEUE.json.bak`` or a ``CURRENT_STATE.json.orig`` is a new
+    artifact, not the reviewed state.
+    """
+    for name in STATE_ONLY_PREFIXES:
+        if name == STATE_ONLY_LEDGER_DIR:
+            if state_only_ledger_path(inside):
+                return True
+        elif name.endswith("/"):
+            if inside.startswith(name):
+                return True
+        elif inside == name:
+            return True
+    return state_only_envelope_path(inside, envelope_id)
+
+
+def state_only_envelope_path(inside: str, envelope_id: str) -> bool:
+    """PILOT-081: only *this card's* ``supervision/envelopes/<ENV>.json``.
+
+    Another envelope id is a governance artifact of another card and stays
+    code/docs; so does any other file in ``supervision/envelopes/``.  An
+    envelope id that is not a plain package id (``/`` or ``..``) never
+    matches, even if a path happened to spell it out.
+    """
+    if not envelope_id or not is_safe_id(envelope_id, PACKAGE_ID_RE):
+        return False
+    return inside == f"{STATE_ONLY_ENVELOPE_DIR}{envelope_id}.json"
+
+
+def classify_base_paths(paths: list[str], prefix: str,
+                        envelope_id: str = "") -> tuple[list[str], list[str]]:
     """Split base-only paths into ``(state_only, code_docs)``.
 
     A path is state-only only when it sits under the tower prefix and its
-    tower-relative spelling starts with :data:`STATE_ONLY_PREFIXES` (the
-    primary/supervision ledgers and state, the base-side ``merge-envelopes/``,
-    the campaign files) or is exactly ``pilot/<card>.spec.json``; every other
-    path -- tools, arch, EVENT_CATALOG.json, deeper pilot content, root docs,
-    or anything outside the tower -- is code/docs.  The default is the strict
-    side, so an unclassifiable path can never earn ``--admin``.
+    tower-relative spelling is one of :data:`STATE_ONLY_PREFIXES` or exactly
+    ``supervision/envelopes/<envelope_id>.json`` for the envelope the merge is
+    for.  Everything else -- ``tasks/`` (REVIEW, ACCEPTANCE, evidence),
+    ``state/``, ``pilot/`` (specs included), ``merge-envelopes/``, other
+    envelopes, tools, arch, root docs, or anything outside the tower -- is
+    code/docs.  The default is the strict side, so an unclassifiable path can
+    never earn ``--admin``.
     """
     state: list[str] = []
     code: list[str] = []
     for raw in paths:
         path = str(raw).replace("\\", "/")
         inside = path[len(prefix):] if path.startswith(prefix) else ""
-        if any(inside.startswith(name) for name in STATE_ONLY_PREFIXES):
-            state.append(path)
-        elif pilot_spec_base_path(inside):
+        if state_only_base_path(inside, str(envelope_id or "")):
             state.append(path)
         else:
             code.append(path)
@@ -1318,8 +1366,11 @@ def base_sync_audit(root: Path, args) -> dict:
     missing or unresolvable head is a fail-closed exit 2.
 
     A base that moved with code/docs exits 2 even with ``--allow-state-ahead``;
-    a state-only base without the flag exits 2 too.  Nothing is written before
-    either refusal, so the queue, the envelope and both ledgers stay untouched.
+    a state-only base without the flag exits 2 too.  PILOT-081 passes the
+    request's envelope id into the classifier, so only *this card's*
+    ``supervision/envelopes/<ENV>.json`` can join the state-only set.  Nothing
+    is written before either refusal, so the queue, the envelope and both
+    ledgers stay untouched.
     """
     env = base_sync_env(root, args)
     if env is None:
@@ -1336,7 +1387,9 @@ def base_sync_audit(root: Path, args) -> dict:
     audit = {"base_tip": tip}
     if not ahead:
         return audit
-    state, code = classify_base_paths(ahead, tower_repo_prefix(root, repo))
+    state, code = classify_base_paths(
+        ahead, tower_repo_prefix(root, repo),
+        str(getattr(args, "envelope", "") or ""))
     if code:
         fail([f"base {remote}/{base} advanced with code/docs changes: "
               f"{', '.join(code)}; run 'git rebase {remote}/{base}', update the "
