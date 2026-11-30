@@ -52,12 +52,17 @@
   ],
   "envelope_head_sha": "12a34684cf106b24f5a0730775adcc3687ec1f19",
   "head": "12a34684cf106b24f5a0730775adcc3687ec1f19",
-  "status": "MERGED",
+  "status": "POST_MERGE_VERIFIED",
   "base_side": true,
   "merge_commit": "e597369be77bdaa1e5bafd067f24245c70b20205",
   "merged_at": "2026-12-01T00:15:00+08:00",
   "supervisor": "sup-phase2-pilot",
   "recovered": true,
   "recovered_by": "sup-phase2-pilot",
-  "recovery_reason": "081 PR #65 admin"
+  "recovery_reason": "081 PR #65 admin",
+  "tests_count": 2,
+  "tower_tests_count": 897,
+  "post_merge_at": "2026-12-01T00:24:56+08:00",
+  "post_merge_note": "PR #65",
+  "post_merge_by": "mac"
 }
