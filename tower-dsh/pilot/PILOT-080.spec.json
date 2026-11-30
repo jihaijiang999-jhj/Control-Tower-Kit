@@ -1,0 +1,47 @@
+{
+  "schema": "tower/spec@2",
+  "id": "PILOT-080",
+  "title": "admin TOCTOU 复检 + 带外合并检测",
+  "objective": {
+    "problem": "P0-2：base-ahead 只在 preflight 算一次，等 checks 最长 900s 后直接 gh pr merge --admin；--match-head 只钉 head，不钉 base。077/078/079 的 direct admin 只记 recovered=true、admin=null，塔无法检测带外合并。",
+    "outcome": "merge 前重新 fetch base 并与 preflight tip 比较，变化则 MERGE_BLOCKED 零合并；MERGE 事件记录 admin/base_tip/owner_approved；state-verify 对 081+ 的 verified 要求可审计合并事实，否则 merge_unattested drift；080 自身 bootstrap 例外。",
+    "approach": "tower_merge 在 checks 后 re-fetch/recheck base；merge payload 写审计字段；tower_ledger_replay 加 merge_unattested；测试 TOCTOU/tip 变化/带外/合法。",
+    "non_goals_and_done": "不阻止所有人手工 gh；不伪造 owner；871+ tests；080 自身 bootstrap；081+ 强制。"
+  },
+  "authority": "workspace_write",
+  "anchor": "ADR-0009 / 外审 P0-2",
+  "why_now": "079 已验证 ledger/CI；剩下最直接的绕行就是 admin 等待窗口和外带 direct admin。",
+  "scope": [
+    "pr_remote_merge：push/PR/checks 后，gh pr merge 前 fetch origin base，比较 preflight base tip；变化则 MergeBlocked(base-toctou) 零 MERGE",
+    "preflight 记录 base_tip 到 args/base_sync_audit（无 base 变化也记录）",
+    "MERGE payload 增加 admin、base_tip、owner_approved 字段；076 owner gate 的通过结果写入 owner_approved",
+    "state-verify：081+ verified envelope 必须有 MERGE 且 admin=true 或 owner_approved=true，否则 merge_unattested；080 及以前 bootstrap 例外",
+    "补测试：base 前进拒绝；无变化通过；带外 recovered 080 例外/081 drift；admin 字段写入",
+    "不改 074 merge_fact_gate、075 recover、076 owner gate、077 隔离"
+  ],
+  "allowed_paths": [
+    "pilot/worktrees/PILOT-080/tower-dsh/tools/tower_merge.py",
+    "pilot/worktrees/PILOT-080/tower-dsh/tools/tower_cli.py",
+    "pilot/worktrees/PILOT-080/tower-dsh/tools/tower_ledger_replay.py",
+    "pilot/worktrees/PILOT-080/tower-dsh/tools/tests/test_admin_toctou.py",
+    "pilot/worktrees/PILOT-080/tower-dsh/tools/tests/test_merge_attestation.py"
+  ],
+  "forbidden": [
+    "network",
+    "external dependencies",
+    "changes outside the task worktree",
+    "merge",
+    "production access",
+    "weakening owner gate",
+    "allowing base change during checks"
+  ],
+  "acceptance": [
+    "cd pilot/worktrees/PILOT-080/tower-dsh && python -B tools/run_tests.py 全部通过，Ran N >= 871 + 新增用例数（main 基线 871）",
+    "base 在 checks 期间前进 -> merge exit 2，零 MERGE/零 remote_merged",
+    "base 未变 -> merge 0，MERGE payload 有 admin/base_tip/owner_approved",
+    "080 带外 recovered 不 drift；081 fixture 带外 verified -> merge_unattested",
+    "真实塔 81/76 drift []；arch 18；profile 11/0；shape 0；080 PR 审计 admin"
+  ],
+  "depends_on": ["PILOT-079"],
+  "worktree": "pilot/worktrees/PILOT-080"
+}
