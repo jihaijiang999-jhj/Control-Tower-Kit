@@ -1,0 +1,54 @@
+﻿# PILOT-081 gates (2026-11-30T23:49:56.4003270+08:00)
+
+## cd tower-dsh; python -B tools/run_tests.py
+----------------------------------------------------------------------
+Ran 897 tests in 604.284s
+
+OK (skipped=1)
+run_tests exit: 0 (OK, skipped=1)
+
+## python -B -m unittest tools.tests.test_state_only_whitelist -v
+----------------------------------------------------------------------
+Ran 18 tests in 7.987s
+
+OK
+
+## python -B -m unittest tools.tests.test_base_sync -v
+----------------------------------------------------------------------
+Ran 17 tests in 38.266s
+
+OK
+
+## python -B scratch/whitelist_probe.py (from PILOT-081 root)
+
+PILOT-081 whitelist probe: PASS
+
+## python tools/towerctl.py state-verify
+state-verify EXIT=0
+{
+  "ok": true,
+  "tasks": 79,
+  "envelopes": 77,
+  "drift": [],
+  "skipped": [
+
+## python tools/towerctl.py shape-check
+shape-check EXIT=0
+{
+  "ok": true,
+  "shape_check": "checked",
+  "shape_checked": true,
+  "files": 88,
+  "functions": 2565,
+  "duplicate_blocks": 169,
+  "unused_imports": 1
+}
+
+## python tools/towerctl.py profile-check --object TOWER-DSH
+profile-check EXIT=0
+{
+  "ok": true,
+  "object": "TOWER-DSH",
+  "checked": 11,
+  "findings": []
+}

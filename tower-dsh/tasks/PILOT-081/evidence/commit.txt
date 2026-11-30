@@ -1,0 +1,24 @@
+﻿# PILOT-081 commit
+HEAD=261478724e8e1227a86349ad52e90e365b6fa81b
+branch=pilot/PILOT-081
+
+commit 261478724e8e1227a86349ad52e90e365b6fa81b
+Author: mac <mac@local>
+Date:   Mon Nov 30 23:16:03 2026 +0800
+
+    PILOT-081: narrow state-only whitelist
+
+ tower-dsh/tools/tests/test_base_sync.py            | 212 +++++++-------
+ tower-dsh/tools/tests/test_state_only_whitelist.py | 324 +++++++++++++++++++++
+ tower-dsh/tools/tower_cli.py                       | 121 +++++---
+ 3 files changed, 509 insertions(+), 148 deletions(-)
+
+paths changed:
+tower-dsh/tools/tests/test_base_sync.py
+tower-dsh/tools/tests/test_state_only_whitelist.py
+tower-dsh/tools/tower_cli.py
+
+git status --porcelain (post-commit):
+?? scratch/
+
+committed_paths=3

@@ -1,0 +1,138 @@
+{
+  "schema": "tower/task@1",
+  "id": "PILOT-081",
+  "title": "state-only 白名单收窄到账本/队列/本卡信封",
+  "status": "closed",
+  "authority": "workspace_write",
+  "scope": [
+    "STATE_ONLY_PREFIXES 只保留 ledger/、supervision/MERGE_QUEUE.json、primary/CURRENT_STATE.json、supervision/CURRENT_STATE.json、primary/registries/、supervision/registries/",
+    "本卡 envelope：仅 supervision/envelopes/<args.envelope>.json 算 state-only；其他 ENV 一律 code",
+    "tasks/、state/、pilot/（含 *.spec.json）全部 code；REVIEW/ACCEPTANCE/TASK.md/evidence/authority/shape 基线不可走 admin",
+    "base_sync_audit 传 envelope_id；classify_base_paths 增加参数",
+    "测试：允许集 0；tasks/state/pilot/其他 envelope 均 code 2；本卡 envelope 0",
+    "081 自身 direct admin bootstrap；082 起 owner 门"
+  ],
+  "allowed_paths": [
+    "pilot/worktrees/PILOT-081/tower-dsh/tools/tower_cli.py",
+    "pilot/worktrees/PILOT-081/tower-dsh/tools/tests/test_base_sync.py",
+    "pilot/worktrees/PILOT-081/tower-dsh/tools/tests/test_state_only_whitelist.py"
+  ],
+  "forbidden": [
+    "network",
+    "external dependencies",
+    "changes outside the task worktree",
+    "merge",
+    "production access",
+    "allowing tasks/state/pilot as state-only"
+  ],
+  "acceptance": [
+    "cd pilot/worktrees/PILOT-081/tower-dsh && python -B tools/run_tests.py 全部通过，Ran N >= 882 + 新增用例数（main 基线 882）",
+    "本卡 envelope/ledger/queue 0；tasks/REVIEW/ACCEPTANCE/state/pilot spec 均 code -> 2",
+    "其他任务 envelope -> code 2",
+    "081 自身 direct admin bootstrap；未来 082 必须 owner gate；真实塔 81/77 drift []"
+  ],
+  "depends_on": [
+    "PILOT-080"
+  ],
+  "worktree": "pilot/worktrees/PILOT-081",
+  "spec_path": "pilot/PILOT-081.spec.json",
+  "spec_sha256": "65e32aacd0ee33346dd5caedf907efd7deda4c3e17b14e55415639baa03e075f",
+  "spec_gate": "PASS",
+  "executor": "subagent:agent-5",
+  "dispatch": {
+    "executor": "subagent:agent-5",
+    "worktree": "pilot/worktrees/PILOT-081",
+    "at": "2026-11-30T23:33:13+08:00",
+    "kind": "subagent",
+    "model": null,
+    "parent": null,
+    "base_sha": "4195ec744ec580e09fbaea45143e950647a9809b",
+    "campaign": "C-2026-Q4-04"
+  },
+  "evidence": [
+    {
+      "path": "tasks/PILOT-081/evidence/tower_cli.py",
+      "sha256": "ced3e446f0ca3fb3a367669d1960aabe9611f8abd4341237b95b6d722ea94ef8",
+      "bytes": 70691,
+      "at": "2026-11-30T23:53:30+08:00",
+      "id": "E-001"
+    },
+    {
+      "path": "tasks/PILOT-081/evidence/test_base_sync.py",
+      "sha256": "944b52d4327833815a90a68519dd6f1d4255ddca6723570bd2802bc335378ca7",
+      "bytes": 28623,
+      "at": "2026-11-30T23:53:30+08:00",
+      "id": "E-002"
+    },
+    {
+      "path": "tasks/PILOT-081/evidence/test_state_only_whitelist.py",
+      "sha256": "d1dff1821de88f07279cb13ba5daba0952ad9b9892288b3b711b524e737d2b25",
+      "bytes": 15591,
+      "at": "2026-11-30T23:53:30+08:00",
+      "id": "E-003"
+    },
+    {
+      "path": "tasks/PILOT-081/evidence/test-output.txt",
+      "sha256": "0ba2d881fdb73578e2ee46f0fe7bc7effff18875e0f93289ef83f615ce6585d4",
+      "bytes": 255022,
+      "at": "2026-11-30T23:53:30+08:00",
+      "id": "E-004"
+    },
+    {
+      "path": "tasks/PILOT-081/evidence/whitelist_probe.py",
+      "sha256": "404b74712c4806a932b9d8c95ff74ac67ded074d634641887a24363b1fbeb417",
+      "bytes": 3014,
+      "at": "2026-11-30T23:53:30+08:00",
+      "id": "E-005"
+    },
+    {
+      "path": "tasks/PILOT-081/evidence/probe.txt",
+      "sha256": "f6f87d7060337c0aa0f210e564728c59023bbd8c157638d52cf00dbffa00a6dc",
+      "bytes": 4280,
+      "at": "2026-11-30T23:53:30+08:00",
+      "id": "E-006"
+    },
+    {
+      "path": "tasks/PILOT-081/evidence/commit.txt",
+      "sha256": "854f0b4da4d1f0e25f532d3ac42d68d42757ac44d5f2e3c4036839928d3d58f3",
+      "bytes": 752,
+      "at": "2026-11-30T23:53:30+08:00",
+      "id": "E-007"
+    },
+    {
+      "path": "tasks/PILOT-081/evidence/gates.txt",
+      "sha256": "3895ab643ccc15c0ae28bc60790891fa3f1f7de52e8f6814b351d7a1c437acaa",
+      "bytes": 1239,
+      "at": "2026-11-30T23:53:30+08:00",
+      "id": "E-008"
+    }
+  ],
+  "review": {
+    "schema": "tower/review@1",
+    "task": "PILOT-081",
+    "reviewer": "subagent:89f8ccd5-553e-49fd-815b-c7c73e72b678",
+    "verdict": "PASS",
+    "head": "261478724e8e1227a86349ad52e90e365b6fa81b",
+    "base": "4195ec744ec580e09fbaea45143e950647a9809b",
+    "scope": [],
+    "findings": [],
+    "note": "081 PASS 897; ledger direct child; whitelist",
+    "at": "2026-11-30T23:59:54+08:00",
+    "structure": ""
+  },
+  "decision": {
+    "id": "D-PILOT-081",
+    "actor": "mac",
+    "text": "PASS",
+    "at": "2026-11-30T23:59:56+08:00"
+  },
+  "closeout": {
+    "path": "tasks/PILOT-081/CLOSEOUT.md",
+    "at": "2026-11-30T23:59:57+08:00"
+  },
+  "created_at": "2026-11-30T22:44:16+08:00",
+  "updated_at": "2026-11-30T23:59:57+08:00",
+  "next": "merge/handoff decision (owner gate) — see supervision/MERGE_QUEUE.json and tasks/PILOT-081/MERGE.md",
+  "delivered_at": "2026-11-30T23:53:30+08:00",
+  "accepted_at": "2026-11-30T23:59:56+08:00"
+}

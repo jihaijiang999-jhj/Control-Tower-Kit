@@ -691,7 +691,15 @@
       "status": "POST_MERGE_VERIFIED",
       "added_at": "2026-11-30T22:15:51+08:00",
       "merge_commit": "b630f22c48ad1f0b62be298a1b3db619a1b2d2c5"
+    },
+    {
+      "envelope_id": "ENV-PILOT-081",
+      "task": "PILOT-081",
+      "branch": "pilot/PILOT-081",
+      "base": "main",
+      "status": "WAITING",
+      "added_at": "2026-12-01T00:00:18+08:00"
     }
   ],
-  "updated_at": "2026-11-30T22:43:18+08:00"
+  "updated_at": "2026-12-01T00:00:18+08:00"
 }

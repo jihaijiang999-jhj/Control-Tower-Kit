@@ -791,7 +791,17 @@
       "reviewer": "subagent:89f8ccd5-553e-49fd-815b-c7c73e72b678",
       "next": "merge/handoff decision (owner gate) — see supervision/MERGE_QUEUE.json and tasks/PILOT-080/MERGE.md",
       "updated_at": "2026-11-30T22:15:29+08:00"
+    },
+    {
+      "id": "PILOT-081",
+      "title": "state-only 白名单收窄到账本/队列/本卡信封",
+      "status": "closed",
+      "authority": "workspace_write",
+      "executor": "subagent:agent-5",
+      "reviewer": "subagent:89f8ccd5-553e-49fd-815b-c7c73e72b678",
+      "next": "merge/handoff decision (owner gate) — see supervision/MERGE_QUEUE.json and tasks/PILOT-081/MERGE.md",
+      "updated_at": "2026-11-30T23:59:57+08:00"
     }
   ],
-  "updated_at": "2026-11-30T22:15:29+08:00"
+  "updated_at": "2026-11-30T23:59:57+08:00"
 }
